@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import "./App.css";
+import "./index.css"; // Only tailwind imports
 
 const MESSAGE_LINE_RE =
    /^(\d{1,2}\/\d{1,2}\/\d{2,4}),\s*(\d{1,2}:\d{2}(?:\s*[ap]m)?)\s*-\s*(?:(.*?):\s)?(.*)$/i;
@@ -12,22 +12,20 @@ function parseWhatsAppText(text) {
    for (const rawLine of lines) {
       const line = rawLine.trimEnd();
       if (!line) {
-         // keep blank lines as part of message if current exists
          if (current) current.text += "\n";
          continue;
       }
+
       const m = line.match(MESSAGE_LINE_RE);
       if (m) {
-         // new message
          const [_, datePart, timePart, maybeSender, rest] = m;
-         // Normalize year (if 2-digit, assume 20xx)
+
          const parts = datePart.split("/");
-         let day = parseInt(parts[0], 10);
-         let month = parseInt(parts[1], 10) - 1; // JS months 0-11
-         let year = parseInt(parts[2], 10);
+         let day = parseInt(parts[0]);
+         let month = parseInt(parts[1]) - 1;
+         let year = parseInt(parts[2]);
          if (year < 100) year += 2000;
 
-         // parse time: could be "1:28 pm" or "13:28"
          let timeStr = timePart.trim().toLowerCase();
          let hours = 0,
             minutes = 0;
@@ -37,47 +35,28 @@ function parseWhatsAppText(text) {
             minutes = parseInt(tt[2], 10);
             const ampm = tt[3];
             if (ampm) {
-               if (ampm.toLowerCase() === "pm" && hours !== 12) hours += 12;
-               if (ampm.toLowerCase() === "am" && hours === 12) hours = 0;
+               if (ampm === "pm" && hours !== 12) hours += 12;
+               if (ampm === "am" && hours === 12) hours = 0;
             }
          }
+
          const dateObj = new Date(year, month, day, hours, minutes);
 
          current = {
             date: dateObj,
-            dateKey: dateObj.toISOString().slice(0, 10), // YYYY-MM-DD for grouping
+            dateKey: dateObj.toISOString().slice(0, 10),
             time: dateObj.toLocaleTimeString([], {
                hour: "2-digit",
                minute: "2-digit",
             }),
-            sender: maybeSender ? maybeSender.trim() : null,
-            text: rest || "",
-            raw: line,
+            sender: maybeSender || null,
+            text: rest,
          };
          messages.push(current);
       } else {
-         // continuation of previous message
-         if (current) {
-            current.text += "\n" + line;
-         } else {
-            // fallback: treat as system message with today's date
-            const now = new Date();
-            current = {
-               date: now,
-               dateKey: now.toISOString().slice(0, 10),
-               time: now.toLocaleTimeString([], {
-                  hour: "2-digit",
-                  minute: "2-digit",
-               }),
-               sender: null,
-               text: line,
-               raw: line,
-            };
-            messages.push(current);
-         }
+         if (current) current.text += "\n" + line;
       }
    }
-
    return messages;
 }
 
@@ -87,113 +66,124 @@ function groupByDate(messages) {
       if (!groups[m.dateKey]) groups[m.dateKey] = [];
       groups[m.dateKey].push(m);
    }
-   // sort groups by date ascending
-   const keys = Object.keys(groups).sort();
-   return keys.map((k) => ({
-      dateKey: k,
-      messages: groups[k].sort((a, b) => a.date - b.date),
-   }));
+   return Object.keys(groups)
+      .sort()
+      .map((k) => ({ dateKey: k, messages: groups[k] }));
 }
 
 export default function App() {
    const [fileName, setFileName] = useState(null);
    const [groups, setGroups] = useState([]);
-   const [myName, setMyName] = useState(""); // set to your contact name to align "me" bubbles
+   const [myName, setMyName] = useState("");
    const [rawCount, setRawCount] = useState(0);
 
    function handleFile(e) {
       const f = e.target.files[0];
       if (!f) return;
+
       setFileName(f.name);
+
       const reader = new FileReader();
       reader.onload = () => {
          const text = reader.result;
          const parsed = parseWhatsAppText(text);
+
+         const nameCounts = {};
+         parsed.forEach((m) => {
+            if (m.sender)
+               nameCounts[m.sender] = (nameCounts[m.sender] || 0) + 1;
+         });
+
+         const guessedMyName = Object.entries(nameCounts).sort(
+            (a, b) => b[1] - a[1]
+         )[0];
+
+         if (guessedMyName && !myName) setMyName(guessedMyName[0]);
+
          setRawCount(parsed.length);
-         const g = groupByDate(parsed);
-         // If myName empty, try to guess: pick a sender that occurs most (not perfect but helpful)
-         if (!myName) {
-            const counts = {};
-            for (const msg of parsed)
-               if (msg.sender)
-                  counts[msg.sender] = (counts[msg.sender] || 0) + 1;
-            const most = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
-            if (most) setMyName(most[0]); // set guess (you can change)
-         }
-         setGroups(g);
+         setGroups(groupByDate(parsed));
       };
+
       reader.readAsText(f);
    }
 
    return (
-      <div className="app">
-         <header className="topbar">
-            <h1>WhatsApp Export Viewer</h1>
-            <div className="controls">
-               <input type="file" accept=".txt" onChange={handleFile} />
-               <label>
-                  My name:
-                  <input
-                     value={myName}
-                     onChange={(e) => setMyName(e.target.value)}
-                     placeholder="Type your contact name as in export"
-                  />
-               </label>
+      <div className="flex flex-col min-h-screen bg-[#e5ddd5]">
+         {/* HEADER */}
+         <header className="bg-teal-700 text-white p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <h1 className="font-semibold text-lg">WhatsApp Chat Viewer</h1>
+
+            <div className="flex flex-col sm:flex-row gap-3">
+               <input
+                  type="file"
+                  accept=".txt"
+                  onChange={handleFile}
+                  className="text-white"
+               />
+
+               <input
+                  value={myName}
+                  onChange={(e) => setMyName(e.target.value)}
+                  placeholder="Your name as in chat"
+                  className="px-3 py-1 rounded bg-white text-black"
+               />
             </div>
          </header>
 
-         <main className="content">
-            {fileName ? (
-               <p className="meta">
-                  Loaded: <strong>{fileName}</strong> — messages parsed:{" "}
-                  {rawCount}. (Reference export: see uploaded file).{" "}
-               </p>
-            ) : (
-               <p className="meta">
-                  Choose your exported WhatsApp .txt file to start.
+         {/* MAIN */}
+         <main className="flex-1 overflow-y-auto p-3 w-full max-w-xl mx-auto">
+            {fileName && (
+               <div className="text-sm text-gray-700 mb-2">
+                  Loaded: <strong>{fileName}</strong> — {rawCount} messages
+               </div>
+            )}
+
+            {!fileName && (
+               <p className="text-gray-600 text-center mt-4">
+                  Upload a WhatsApp chat export (.txt)
                </p>
             )}
 
             {groups.map((group) => (
-               <section key={group.dateKey} className="day-group">
-                  <div className="day-divider">
-                     <span>
-                        {new Date(group.dateKey).toLocaleDateString([], {
-                           weekday: "short",
-                           year: "numeric",
-                           month: "short",
-                           day: "numeric",
-                        })}
+               <section key={group.dateKey} className="my-6">
+                  <div className="flex justify-center mb-4">
+                     <span className="bg-black/20 text-xs text-white px-3 py-1 rounded-full">
+                        {new Date(group.dateKey).toLocaleDateString()}
                      </span>
                   </div>
 
-                  <div className="messages">
+                  <div className="flex flex-col gap-3">
                      {group.messages.map((m, idx) => {
                         const isMe =
                            m.sender &&
                            myName &&
-                           m.sender.trim() === myName.trim();
+                           m.sender.trim().toLowerCase() ===
+                              myName.trim().toLowerCase();
+
                         return (
                            <div
-                              key={group.dateKey + "-" + idx}
-                              className={`message-row ${isMe ? "me" : "other"}`}
+                              key={idx}
+                              className={`flex flex-col ${
+                                 isMe ? "items-end" : "items-start"
+                              }`}
                            >
                               {!isMe && (
-                                 <div className="sender">
+                                 <div className="text-xs text-gray-600 mb-1">
                                     {m.sender || "System"}
                                  </div>
                               )}
-                              <div className="bubble">
-                                 <div className="bubble-text">
-                                    {m.text.split("\n").map((line, i) => (
-                                       <div key={i}>{line}</div>
-                                    ))}
+
+                              <div
+                                 className={`px-3 py-2 rounded-lg shadow text-sm whitespace-pre-wrap break-words max-w-[85%] sm:max-w-[75%] ${
+                                    isMe ? "bg-green-100" : "bg-white"
+                                 }`}
+                              >
+                                 {m.text}
+
+                                 <div className="text-[10px] text-gray-600 text-right mt-1">
+                                    {m.time}
                                  </div>
-                                 <div className="meta-time">{m.time}</div>
                               </div>
-                              {isMe && (
-                                 <div className="sender me-label">You</div>
-                              )}
                            </div>
                         );
                      })}
@@ -202,11 +192,8 @@ export default function App() {
             ))}
          </main>
 
-         <footer className="footer">
-            <small>
-               Client-side only. Parse format supports common WhatsApp export
-               patterns.
-            </small>
+         <footer className="text-center py-3 text-gray-600 text-sm">
+            Client-side only. No data uploaded anywhere.
          </footer>
       </div>
    );
